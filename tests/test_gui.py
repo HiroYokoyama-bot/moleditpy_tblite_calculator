@@ -11,6 +11,8 @@ from rdkit.Chem import AllChem
 
 from tblite_calculator.gui import TbliteCalculatorDialog
 
+POSITIONS_H2O = [[0.0, 0.0, 0.0], [0.0, 0.757, 0.586], [0.0, -0.757, 0.586]]
+
 
 @pytest.fixture(scope="module")
 def app():
@@ -66,3 +68,102 @@ def test_dialog_ip_ea_mode(app):
     text = dialog.txt_summary.toPlainText()
     assert "Vertical IP:" in text and "Vertical EA:" in text
     dialog.done(0)
+
+
+@pytest.fixture()
+def captured_boxes(monkeypatch):
+    """Replace the modal QMessageBox statics with recorders."""
+    import tblite_calculator.gui as gui_mod
+
+    calls = []
+    monkeypatch.setattr(
+        gui_mod.QMessageBox, "warning",
+        staticmethod(lambda *a, **k: calls.append(("warning", a[2]))),
+    )
+    monkeypatch.setattr(
+        gui_mod.QMessageBox, "critical",
+        staticmethod(lambda *a, **k: calls.append(("critical", a[2]))),
+    )
+    return calls
+
+
+def test_dialog_no_molecule_warns(app, captured_boxes):
+    dialog = TbliteCalculatorDialog(FakeContext(None))
+    dialog._on_run()
+    assert dialog._worker is None
+    assert any("No molecule" in text for _, text in captured_boxes)
+
+
+def test_dialog_no_conformer_warns(app, captured_boxes):
+    mol = Chem.AddHs(Chem.MolFromSmiles("O"))  # never embedded: no conformer
+    dialog = TbliteCalculatorDialog(FakeContext(mol))
+    dialog._on_run()
+    assert dialog._worker is None
+    assert any("no 3D coordinates" in text for _, text in captured_boxes)
+
+
+def test_dialog_missing_hydrogens_warns(app, captured_boxes):
+    mol = Chem.MolFromSmiles("CCO")  # heavy atoms only, implicit Hs
+    AllChem.EmbedMolecule(mol, randomSeed=42)
+    dialog = TbliteCalculatorDialog(FakeContext(mol))
+    dialog._on_run()
+    assert dialog._worker is None
+    assert any("hydrogen(s) with no 3D" in text for _, text in captured_boxes)
+
+
+def test_dialog_dummy_atom_warns(app, captured_boxes):
+    mol = Chem.AddHs(Chem.MolFromSmiles("*C"))
+    AllChem.EmbedMolecule(mol, randomSeed=42)
+    dialog = TbliteCalculatorDialog(FakeContext(mol))
+    dialog._on_run()
+    assert dialog._worker is None
+    assert any("dummy atoms" in text for _, text in captured_boxes)
+
+
+def test_dialog_refuses_close_while_running(app):
+    from PySide6.QtCore import QThread
+
+    class SlowThread(QThread):
+        def run(self):
+            self.msleep(5000)
+
+    ctx = FakeContext(_water_mol())
+    dialog = TbliteCalculatorDialog(ctx)
+    dialog.show()
+    dialog._worker = SlowThread()
+    dialog._worker.start()
+    try:
+        dialog.done(0)
+        # done() must have refused: still open, window not deregistered
+        assert dialog.isVisible()
+        assert "running" in dialog.lbl_status.text()
+    finally:
+        dialog._worker.requestInterruption()
+        dialog._worker.quit()
+        dialog._worker.wait(6000)
+        dialog._worker = None
+        dialog.done(0)
+
+
+def test_worker_missing_dependency_message(app):
+    from tblite_calculator import worker as worker_mod
+
+    def _boom(*a, **k):
+        raise ImportError("No module named 'tblite'")
+
+    settings = {
+        "mode": "singlepoint", "method": "GFN2-xTB", "charge": 0,
+        "multiplicity": 1, "solvation": None, "accuracy": 1.0,
+        "electronic_temperature": 300.0, "max_iterations": 250,
+        "electric_field": None, "spin_polarization": None,
+    }
+    failures = []
+    w = worker_mod.TbliteWorker([8, 1, 1], POSITIONS_H2O, settings)
+    w.failed.connect(failures.append)
+    orig = worker_mod.core.run_singlepoint
+    worker_mod.core.run_singlepoint = _boom
+    try:
+        w.run()
+    finally:
+        worker_mod.core.run_singlepoint = orig
+    assert failures and "conda-forge" in failures[0]

@@ -59,16 +59,25 @@ SOLVENTS = (
 def derive_charge_and_multiplicity(mol) -> tuple[int, int]:
     """Read total charge and spin multiplicity off an RDKit molecule.
 
-    Same logic as the xTB Optimizer plugin: the multiplicity comes from the
+    Mirrors the xTB Optimizer plugin's logic -- multiplicity from the
     explicit radical electrons, reconciled with the electron count so xTB
-    is never handed an impossible combination.
+    is never handed an impossible combination -- with one correction:
+    implicit hydrogens are included in the electron count (the Optimizer
+    counts graph atoms only, which misfires on molecules without
+    explicit Hs; through its GUI that path is unreachable because the
+    missing-H guard fires first, and the same holds here).
     """
     from rdkit import Chem
 
     charge = Chem.GetFormalCharge(mol)
     unpaired = sum(atom.GetNumRadicalElectrons() for atom in mol.GetAtoms())
 
-    n_electrons = sum(atom.GetAtomicNum() for atom in mol.GetAtoms()) - charge
+    # Implicit hydrogens carry electrons too: count them, or the parity
+    # reconciliation below misfires on molecules without explicit Hs
+    # (a methyl radical would come out as a singlet).
+    n_electrons = sum(
+        atom.GetAtomicNum() + atom.GetTotalNumHs() for atom in mol.GetAtoms()
+    ) - charge
     if (n_electrons - unpaired) % 2 != 0:
         unpaired = unpaired + 1 if unpaired == 0 else unpaired - 1
 
