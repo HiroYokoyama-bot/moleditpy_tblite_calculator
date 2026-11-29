@@ -140,3 +140,48 @@ def test_ip_ea_with_solvation():
     assert np.isfinite(solv["vertical_ea_ev"])
     assert solv["vertical_ip_ev"] < gas["vertical_ip_ev"]
     assert solv["vertical_ea_ev"] > gas["vertical_ea_ev"]
+
+
+def test_open_shell_bond_orders_are_the_true_wiberg_matrix():
+    """Regression: tblite's getter scrambles the open-shell bond-order
+    array; the plugin must decode the raw buffer, not slice it. A methyl
+    radical has three equivalent C-H bonds and no H-H bond."""
+    import math
+
+    positions = [[0.0, 0.0, 0.0]] + [
+        [0.95 * math.sin(math.radians(a)), 0.95 * math.cos(math.radians(a)), 0.0]
+        for a in (90, 210, 330)
+    ]
+    result = core.run_singlepoint([6, 1, 1, 1], positions, multiplicity=2)
+    orders = {(i, j): v for i, j, v in result["bond_orders"]}
+    for pair in ((0, 1), (0, 2), (0, 3)):
+        assert orders[pair] == pytest.approx(0.996, abs=0.05)
+    assert (1, 2) not in orders and (1, 3) not in orders and (2, 3) not in orders
+
+
+def test_triplet_o2_bond_order():
+    result = core.run_singlepoint(
+        [8, 8], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.208]], multiplicity=3
+    )
+    orders = {(i, j): v for i, j, v in result["bond_orders"]}
+    assert orders[(0, 1)] == pytest.approx(2.0, abs=0.4)
+
+
+def test_ion_dipole_is_translation_invariant():
+    """The dipole of a charged species is reported in the centre-of-mass
+    frame, so moving the molecule must not change it."""
+    numbers = [6, 6, 8, 8, 1, 1, 1]  # acetate
+    positions = [
+        [0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [2.1, 1.0, 0.0],
+        [2.1, -1.0, 0.0], [-0.4, 0.9, 0.0], [-0.4, -0.5, 0.8],
+        [-0.4, -0.5, -0.8],
+    ]
+    here = core.run_singlepoint(numbers, positions, charge=-1)
+    shifted = [[x + 5.0, y - 3.0, z + 2.0] for x, y, z in positions]
+    there = core.run_singlepoint(numbers, shifted, charge=-1)
+    assert there["dipole_magnitude_debye"] == pytest.approx(
+        here["dipole_magnitude_debye"], abs=0.05
+    )
+    assert there["energy_hartree"] == pytest.approx(
+        here["energy_hartree"], abs=1e-8
+    )

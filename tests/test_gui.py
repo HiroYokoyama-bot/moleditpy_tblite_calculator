@@ -167,3 +167,62 @@ def test_worker_missing_dependency_message(app):
     finally:
         worker_mod.core.run_singlepoint = orig
     assert failures and "conda-forge" in failures[0]
+
+
+def test_ip_ea_mode_disables_field_and_spinpol(app):
+    dialog = TbliteCalculatorDialog(FakeContext(_water_mol()))
+    dialog.combo_mode.setCurrentIndex(1)
+    assert not dialog.chk_efield.isEnabled()
+    assert not dialog.chk_spinpol.isEnabled()
+    assert not dialog.combo_method.isEnabled()
+    dialog.combo_mode.setCurrentIndex(0)
+    assert dialog.chk_efield.isEnabled()
+    assert dialog.chk_spinpol.isEnabled()
+
+
+def test_gbsa_solvent_list_is_the_supported_subset(app):
+    dialog = TbliteCalculatorDialog(FakeContext(_water_mol()))
+    dialog.combo_solv_model.setCurrentIndex(1)  # ALPB
+    alpb = [dialog.combo_solvent.itemText(i)
+            for i in range(dialog.combo_solvent.count())]
+    assert "ethanol" in alpb
+    dialog.combo_solv_model.setCurrentIndex(2)  # GBSA
+    gbsa = [dialog.combo_solvent.itemText(i)
+            for i in range(dialog.combo_solvent.count())]
+    assert "water" in gbsa and "ethanol" not in gbsa
+    assert len(gbsa) < len(alpb)
+
+
+def test_manual_parity_mismatch_warns(app, captured_boxes):
+    dialog = TbliteCalculatorDialog(FakeContext(_water_mol()))
+    dialog.chk_auto_charge.setChecked(False)
+    dialog.spin_charge.setValue(0)
+    dialog.spin_multiplicity.setValue(2)  # water has 10 electrons, even
+    dialog._on_run()
+    assert dialog._worker is None
+    assert any("impossible" in text for _, text in captured_boxes)
+
+
+def test_running_disables_settings(app):
+    from PySide6.QtCore import QThread
+
+    class SlowThread(QThread):
+        def run(self):
+            self.msleep(5000)
+
+    dialog = TbliteCalculatorDialog(FakeContext(_water_mol()))
+    dialog.chk_auto_charge.setChecked(False)
+    dialog._worker = SlowThread()
+    dialog._worker.start()
+    try:
+        dialog._set_running(True)
+        assert not dialog.spin_charge.isEnabled()
+        assert not dialog.spin_multiplicity.isEnabled()
+        assert not dialog.combo_method.isEnabled()
+        assert not dialog.btn_run.isEnabled()
+    finally:
+        dialog._worker.quit()
+        dialog._worker.wait(6000)
+        dialog._worker = None
+        dialog._set_running(False)
+    assert dialog.btn_run.isEnabled()
