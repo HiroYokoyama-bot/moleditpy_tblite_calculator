@@ -19,8 +19,10 @@ from PySide6.QtWidgets import QMessageBox
 from .gui import TbliteCalculatorDialog
 
 PLUGIN_NAME = "Tblite Calculator"
-PLUGIN_VERSION = "0.1.0"
+PLUGIN_VERSION = "0.1.1"
 PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.0.0, <6.0.0"
+PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9, <3.15"
+PLUGIN_LICENSE = "LGPL-3.0-or-later"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Single-point GFN-xTB calculations via the tblite package: GFN2-xTB, "
